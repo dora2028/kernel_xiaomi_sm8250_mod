@@ -148,25 +148,23 @@ rm -rf anykernel/
 echo "Clone AnyKernel3 for packing kernel (repo: https://github.com/liyafe1997/AnyKernel3)"
 git clone https://github.com/liyafe1997/AnyKernel3 -b kona --single-branch --depth=1 anykernel
 
-# Add git commit hash to local version: 4.19.325-perf-<13-char-hash>
-local_version_str="-perf"
-local_version_git_str="-perf-$(git rev-parse --short=13 HEAD 2>/dev/null || echo unknown)"
+# Kernel local version: 4.19.325-perf-g<12-char-hash>
+#
+# Requires CONFIG_LOCALVERSION_AUTO=y (set in the build config below) so that
+# scripts/setlocalversion appends $(scm_version) to the release string.
+#
+# .scmversion short-circuits scm_version(): it is cat'ed verbatim and all git
+# probing is skipped. That gives us:
+#   - exactly 12 hex chars, independent of git version / core.abbrev
+#   - NO "-dirty" suffix, even though this script modifies many tracked files
+#     (defconfig + ~40 DTS files) before compiling
+#   - NO "-<count>-g<sha>" form if a tag happens to be reachable
+# CONFIG_LOCALVERSION="-perf" supplies the "-perf" part.
+LOCAL_VERSION_HASH=$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
+echo "-g${LOCAL_VERSION_HASH}" > .scmversion
+echo "Kernel local version suffix: $(cat .scmversion)"
 
 DTS_SOURCE=arch/arm64/boot/dts/vendor/qcom
-
-# Restore the working tree even when a build fails midway. Both steps are
-# idempotent on a successful build.
-cleanup() {
-    sed -i "s/${local_version_git_str}/${local_version_str}/g" \
-        "arch/arm64/configs/${TARGET_DEVICE}_defconfig" 2>/dev/null || true
-    if [ -d .dts.bak ]; then
-        rm -rf "${DTS_SOURCE}"
-        mv .dts.bak "${DTS_SOURCE}"
-    fi
-}
-trap cleanup EXIT
-
-sed -i "s/${local_version_str}/${local_version_git_str}/g" arch/arm64/configs/${TARGET_DEVICE}_defconfig
 
 # ------------- Building for AOSP -------------
 # AOSP builds keep the stock display DTS untouched; the MIUI-specific panel
@@ -181,6 +179,9 @@ make $MAKE_ARGS ${TARGET_DEVICE}_defconfig
 
 # Disable DEBUG_INFO to avoid gcc-objdump DWARF5 warning spam
 scripts/config --file out/.config -d DEBUG_INFO
+
+# Kernel local version: append $(scm_version) from .scmversion
+scripts/config --file out/.config -e LOCALVERSION_AUTO
 
 if [ $KSU_ENABLE -eq 1 ]; then
     scripts/config --file out/.config \
@@ -331,7 +332,7 @@ scripts/config --file out/.config \
     -e PERF_HUMANTASK \
     -e LTO_CLANG \
     -e THINLTO \
-    -d LOCALVERSION_AUTO \
+    -e LOCALVERSION_AUTO \
     -e SF_BINDER \
     -e XIAOMI_MIUI \
     -d MI_MEMORY_SYSFS \
